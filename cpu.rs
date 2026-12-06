@@ -5,8 +5,8 @@ pub struct Registers {
 
 impl Registers {
     fn print(&self) {
-        for reg in self.regs{
-            println!{"{:#08X}", reg};
+        for reg in self.regs.chunks_exact(4).enumerate(){
+            println!{"{:#08X} {:#08X} {:#08X} {:#08X}", reg.1[0], reg.1[1], reg.1[2], reg.1[3]};
         }
         println!("PC: {:#08X}", self.program_counter);
     }
@@ -33,15 +33,16 @@ impl Registers {
     }
 
     fn step(&mut self) {
-        self.program_counter+=1;
+        self.program_counter+=4;
     }
 }
 
 pub struct Cpu {
     regs: Registers,
-    memory: Vec<u32>,
+    memory: Vec<u8>,
 }
 
+#[derive(Debug)]
 pub enum CpuFault {
     MisalignedAddress,
     AddressOutOfBounds,
@@ -49,36 +50,49 @@ pub enum CpuFault {
     ExecuteError,
 }
 
-
 const MEM_SIZE: u32 = 0xFFFFFFFF; //Placeholder for now
 impl Cpu {
+
+    pub fn new(memory: Vec<u8>) -> Self {
+        Self {
+            regs: Registers {
+                regs: [0; 32],
+                program_counter: 0,
+            },
+            memory,
+        }
+    }
+
     pub fn reset(&mut self) {
         self.regs.clear_all();
     }
 
     pub fn step(&mut self) -> Result<u32, CpuFault> {
-        let fetch_res: u32 = self.fetch(self.regs.program_counter)?;
+        // Is PC byte aligned?
+        if self.regs.program_counter % 4 != 0 {
+            return Err(CpuFault::MisalignedAddress);
+        }
+        // Is it inside memory boundaries?
+        else if self.regs.program_counter > MEM_SIZE {
+            return Err(CpuFault::AddressOutOfBounds)
+        }
+        let fetch0: u8 = self.fetch(self.regs.program_counter)?;
+        let fetch1: u8 = self.fetch(self.regs.program_counter+1)?;
+        let fetch2: u8 = self.fetch(self.regs.program_counter+2)?;
+        let fetch3: u8 = self.fetch(self.regs.program_counter+3)?;
+        let fetch_res: u32 = u32::from_le_bytes([fetch0, fetch1, fetch2, fetch3]);
         let decoded: DecodedInst = self.decode(fetch_res)?;
         self.execute(decoded);
         self.regs.step();
+        self.regs.print();
         Ok(fetch_res)
     }
 
-    fn fetch(&mut self, program_counter: u32) -> Result<u32, CpuFault> {
-        // Is PC byte aligned?
-        if program_counter % 4 != 0 {
-            Err(CpuFault::MisalignedAddress)
-        }
-        // Is it inside memory boundaries?
-        else if program_counter > MEM_SIZE {
-            Err(CpuFault::AddressOutOfBounds)
-        }
-        else {
-            let res:Option<&u32> = self.memory.get(program_counter as usize);
-            match res {
-                Some(value) => Ok(*value),
-                None => Ok(0),
-            }
+    fn fetch(&mut self, program_counter: u32) -> Result<u8, CpuFault> {
+        let res:Option<&u8> = self.memory.get(program_counter as usize);
+        match res {
+            Some(value) => Ok(*value),
+            None => Ok(0),
         }
     }
 
@@ -100,13 +114,14 @@ impl Cpu {
             8_u32..=u32::MAX => todo!()
         };
     }
-
-    fn load_memory(&mut self, memory: Vec<u32>){
+    #[allow(dead_code)]
+    pub fn load_memory(&mut self, memory: Vec<u8>){
         self.memory = memory;
     }
 }
 
-pub fn nop(cpu: &mut Cpu, instruction: &DecodedInst){
+#[allow(dead_code)]
+pub fn nop(_cpu: &mut Cpu, _instruction: &DecodedInst){
 
 }
 
@@ -393,7 +408,7 @@ impl DecodedInst {
     }
 }
 
-
+#[allow(dead_code)]
 fn decode_r_type(coded_inst: u32) -> DecodedInst{
     DecodedInst{
         raw_inst: coded_inst,
@@ -407,6 +422,7 @@ fn decode_r_type(coded_inst: u32) -> DecodedInst{
     }
 }
 
+#[allow(dead_code)]
 fn decode_i_type(coded_inst: u32) -> DecodedInst{
     DecodedInst{
         raw_inst: coded_inst,
@@ -420,6 +436,7 @@ fn decode_i_type(coded_inst: u32) -> DecodedInst{
     }
 }
 
+#[allow(dead_code)]
 fn decode_s_type(coded_inst: u32) -> DecodedInst{
     DecodedInst{
         raw_inst: coded_inst,
@@ -433,6 +450,7 @@ fn decode_s_type(coded_inst: u32) -> DecodedInst{
     }
 }
 
+#[allow(dead_code)]
 fn decode_b_type(coded_inst: u32) -> DecodedInst{
     DecodedInst{
         raw_inst: coded_inst,
@@ -446,6 +464,7 @@ fn decode_b_type(coded_inst: u32) -> DecodedInst{
     }
 }
 
+#[allow(dead_code)]
 fn decode_u_type(coded_inst: u32) -> DecodedInst{
     DecodedInst{
         raw_inst: coded_inst,
@@ -459,6 +478,7 @@ fn decode_u_type(coded_inst: u32) -> DecodedInst{
     }
 }
 
+#[allow(dead_code)]
 fn decode_j_type(coded_inst: u32) -> DecodedInst{
     DecodedInst{
         raw_inst: coded_inst,
