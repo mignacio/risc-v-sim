@@ -30,6 +30,7 @@ impl Registers {
         for indx in 0..32 {
             self.clear(indx);
         }
+        self.program_counter = 0;
     }
 
     fn step(&mut self) {

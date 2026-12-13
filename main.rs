@@ -1,4 +1,5 @@
 use crate::cpu::Cpu;
+use std::io;
 
 mod cpu;
 
@@ -17,9 +18,30 @@ fn main(){
     let program_length: usize = program_memory.len() / 4; //RISC-V instructions are 32bytes long each.
     let mut cpu: Cpu = Cpu::new(program_memory);
 
-    for _n in 0..program_length {
-        let error: u32 = cpu.step().unwrap();
-        println!("{:#08X}", error);
-    }
-    cpu.reset();
+    println!("CPU Initialized...");
+    println!("Press s(tep), r(eset) and q(uit).");
+
+    let mut user_input: String = String::new();
+    loop{
+        user_input.clear();
+        io::stdin().read_line(&mut user_input).expect("Failed to read read_line");
+
+        //User can input many chars, its only the first one that it counts.
+        let ch: char = user_input.trim().chars().next().unwrap();
+        match ch {
+            's' => {
+                let error: u32 = cpu.step().unwrap();
+                println!("{:#08X}", error);
+            },
+            'r' => {
+                cpu.reset();
+                println!("CPU Reset");
+            },
+            'q' => {
+                println!("Program terminated.");
+                break;
+            },
+            _ => todo!(),
+        };
+    };
 }
