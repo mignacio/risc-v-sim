@@ -4,18 +4,13 @@ use std::io;
 mod cpu;
 
 fn main(){
+    let program_memory: Vec<u8> = vec![ 0x93, 0x00, 0x00, 0x00,
+                                        0x93, 0x02, 0xa0, 0x00,
+                                        0x93, 0x80, 0x10, 0x00,
+                                        0xe3, 0x9e, 0x50, 0xfe,
+                                        0x93, 0x00, 0x00, 0x00,
+                                        0x6f, 0xf0, 0xdf, 0xfe];
 
-    let program_memory: Vec<u8> = vec![ 0x93, 0x02, 0x73, 0x00,
-                                        0x93, 0x42, 0x73, 0x00,
-                                        0x93, 0x62, 0x73, 0x00,
-                                        0x93, 0x72, 0x73, 0x00,
-                                        0x93, 0x12, 0x73, 0x00,
-                                        0x93, 0x52, 0x73, 0x00,
-                                        0x93, 0x52, 0x73, 0x40,
-                                        0x93, 0x22, 0x73, 0x00,
-                                        0x93, 0x32, 0x73, 0x00];
-
-    let program_length: usize = program_memory.len() / 4; //RISC-V instructions are 32bytes long each.
     let mut cpu: Cpu = Cpu::new(program_memory);
 
     println!("CPU Initialized...");
@@ -30,8 +25,12 @@ fn main(){
         let ch: char = user_input.trim().chars().next().unwrap();
         match ch {
             's' => {
-                let error: u32 = cpu.step().unwrap();
-                println!("{:#08X}", error);
+                let fetched: Result<u32, cpu::CpuFault>= cpu.step();
+                match fetched {
+                    Ok(fetched ) => println!("{:#010X}", fetched),
+                    Err(fault) => println!("{:?}", fault),
+                }
+                ;
             },
             'r' => {
                 cpu.reset();

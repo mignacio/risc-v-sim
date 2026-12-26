@@ -6,9 +6,9 @@ pub struct Registers {
 impl Registers {
     fn print(&self) {
         for reg in self.regs.chunks_exact(4).enumerate(){
-            println!{"{:#08X} {:#08X} {:#08X} {:#08X}", reg.1[0], reg.1[1], reg.1[2], reg.1[3]};
+            println!{"{:#010X} {:#010X} {:#010X} {:#010X}", reg.1[0], reg.1[1], reg.1[2], reg.1[3]};
         }
-        println!("PC: {:#08X}", self.program_counter);
+        println!("PC: {:#010X}", self.program_counter);
     }
 
     fn set(&mut self, index: usize, val: u32) {
@@ -33,8 +33,12 @@ impl Registers {
         self.program_counter = 0;
     }
 
-    fn step(&mut self) {
-        self.program_counter+=4;
+    fn step(&mut self, branch_target: &Option<u32>) {
+        if let Some(target) = branch_target {
+            self.program_counter = *target;
+        } else {
+            self.program_counter+=4;
+        }
     }
 }
 
@@ -83,8 +87,8 @@ impl Cpu {
         let fetch3: u8 = self.fetch(self.regs.program_counter+3)?;
         let fetch_res: u32 = u32::from_le_bytes([fetch0, fetch1, fetch2, fetch3]);
         let decoded: DecodedInst = self.decode(fetch_res)?;
-        self.execute(decoded);
-        self.regs.step();
+        let branch_target: Option<u32> = self.execute(decoded);
+        self.regs.step(&branch_target);
         self.regs.print();
         Ok(fetch_res)
     }
@@ -102,22 +106,80 @@ impl Cpu {
             .map_err(|_| CpuFault::DecodeError)
     }
 
-    fn execute(&mut self, decoded_inst: DecodedInst) {
-        match decoded_inst.funct3 {
-            0x0u32 => addi,
-            0x4u32 => xori,
-            0x6u32 => ori,
-            0x7u32 => andi,
-            0x1u32 => slli,
-            0x5u32 => srai,
-            0x2u32 => slti,
-            0x3u32 => sltiu,
-            8_u32..=u32::MAX => todo!()
-        };
+    fn execute(&mut self, decoded_inst: DecodedInst) -> Option<u32> {
+        match decoded_inst.opcode {
+            0b011_0011 => {
+                self.exe_type_r(decoded_inst); //type R
+                None
+            },
+            0b010_0011 => todo!(), //type S
+            0b001_0011 => {
+                self.exe_type_i(decoded_inst); //type I
+                None
+            }
+            0b111_0011 => todo!(), //type I
+            0b000_0011 => todo!(), //type I too
+            0b110_0011 => self.exe_type_b(decoded_inst), //type B/J/I
+            0b110_1111 => self.exe_type_j(decoded_inst),
+            0b011_0111 => todo!(), //type U
+            _ => None
+        }
     }
     #[allow(dead_code)]
     pub fn load_memory(&mut self, memory: Vec<u8>){
         self.memory = memory;
+    }
+
+    fn exe_type_r(&mut self, decoded_inst: DecodedInst){
+        if decoded_inst.funct7 == 0b000_0000 {
+            match decoded_inst.funct3 {
+                0b000 => add(self, &decoded_inst),
+                0b111 => and(self, &decoded_inst),
+                0b110 => or(self, &decoded_inst),
+                0b100 => xor(self, &decoded_inst),
+                0b001 => sll(self, &decoded_inst),
+                0b101 => srl(self, &decoded_inst),
+                0b010 => slt(self, &decoded_inst),
+                0b011 => sltu(self, &decoded_inst),
+                _ => todo!(),
+            };
+        }else if decoded_inst.funct7 == 0b010_0000 {
+            match decoded_inst.funct3{
+                0b000 => sub(self, &decoded_inst),
+                0b101 => sra(self, &decoded_inst),
+                _ => todo!()
+            };
+        }
+    }
+
+    fn exe_type_i(&mut self, decoded_inst: DecodedInst){
+        match decoded_inst.funct3 {
+            0b000 => addi(self, &decoded_inst),
+            0b100 => xori(self, &decoded_inst),
+            0b110 => ori(self, &decoded_inst),
+            0b111 => andi(self, &decoded_inst),
+            0b001 => slli(self, &decoded_inst),
+            0b101 => srai(self, &decoded_inst),
+            0b010 => slti(self, &decoded_inst),
+            0b011 => sltiu(self, &decoded_inst),
+            8_u32..=u32::MAX => todo!(),
+        };
+    }
+
+    fn exe_type_b(&mut self, decoded_inst: DecodedInst) -> Option<u32>{
+        match decoded_inst.funct3 {
+            0b000 => beq(self, &decoded_inst),
+            0b001 => bne(self, &decoded_inst),
+            0b100 => blt(self, &decoded_inst),
+            0b110 => bltu(self, &decoded_inst),
+            0b101 => bge(self, &decoded_inst),
+            0b111 => bgeu(self, &decoded_inst),
+            2_u32..=3_u32 | 8_u32..=u32::MAX => None,
+        }
+    }
+
+    fn exe_type_j(&mut self, decoded_inst: DecodedInst) -> Option<u32>{
+        jal(self, &decoded_inst)
     }
 }
 
@@ -201,25 +263,25 @@ pub fn sltu(cpu: &mut Cpu, instruction: &DecodedInst){
 #[allow(dead_code)]
 pub fn addi(cpu: &mut Cpu, instruction: &DecodedInst){
     let rs1: u32 = cpu.regs.get(instruction.rs1 as usize);
-    cpu.regs.set(instruction.rd as usize, rs1 + instruction.imm);
+    cpu.regs.set(instruction.rd as usize, rs1 + instruction.imm as u32);
     println!("ADDI");
 }
 #[allow(dead_code)]
 pub fn xori(cpu: &mut Cpu, instruction: &DecodedInst){
     let operand1 = cpu.regs.get(instruction.rs1.try_into().unwrap());
-    cpu.regs.set(instruction.rd as usize, operand1 ^ instruction.imm);
+    cpu.regs.set(instruction.rd as usize, operand1 ^ instruction.imm as u32);
     println!("XORI");
 }
 #[allow(dead_code)]
 pub fn andi(cpu: &mut Cpu, instruction: &DecodedInst){
     let operand1 = cpu.regs.get(instruction.rs1 as usize);
-    cpu.regs.set(instruction.rd as usize, operand1 & instruction.imm);
+    cpu.regs.set(instruction.rd as usize, operand1 & instruction.imm as u32);
     println!("ANDI");
 }
 #[allow(dead_code)]
 pub fn ori(cpu: &mut Cpu, instruction: &DecodedInst){
     let operand1 = cpu.regs.get(instruction.rs1 as usize);
-    cpu.regs.set(instruction.rd as usize, operand1 | instruction.imm);
+    cpu.regs.set(instruction.rd as usize, operand1 | instruction.imm as u32);
     println!("ORI");
 }
 #[allow(dead_code)]
@@ -244,7 +306,7 @@ pub fn srai(cpu: &mut Cpu, instruction: &DecodedInst){
 pub fn slti(cpu: &mut Cpu, instruction: &DecodedInst){
     let operand1 = cpu.regs.get(instruction.rs1 as usize);
     
-    let result = if operand1 < instruction.imm { 1 } else { 0};
+    let result = if operand1 < instruction.imm as u32 { 1 } else { 0}; //Check casting!
     cpu.regs.set(instruction.rd as usize, result);
     println!("SLTI");
 }
@@ -280,65 +342,150 @@ pub fn sw(){}
 
 // TYPE B - OPCODE 1100011
 #[allow(dead_code)]
-pub fn beq(cpu: &mut Cpu, instruction: &DecodedInst){
+pub fn beq(cpu: &mut Cpu, instruction: &DecodedInst) -> Option<u32>{
     let operand1 = cpu.regs.get(instruction.rs1 as usize);
     let operand2 = cpu.regs.get(instruction.rs2 as usize);
     if operand1 == operand2
     {
-        cpu.regs.program_counter += instruction.imm as u32;
+        let mut offset: i32 = 0;
+        if (instruction.imm >> 12) == 1 {
+            // is negative
+            offset = (instruction.imm | 0xffffffff << 13) as i32;
+        }
+
+        if offset.is_negative() {
+            Some(cpu.regs.program_counter - offset.abs() as u32)
+            // cpu.regs.program_counter -= offset.abs() as u32;
+        } else {
+            Some(cpu.regs.program_counter + offset as u32)
+            // cpu.regs.program_counter += instruction.imm;
+        }
+    } else {
+        None
     }
 }
 #[allow(dead_code)]
-pub fn bne(cpu: &mut Cpu, instruction: &DecodedInst){
+pub fn bne(cpu: &mut Cpu, instruction: &DecodedInst) -> Option<u32>{
     let operand1 = cpu.regs.get(instruction.rs1 as usize);
     let operand2 = cpu.regs.get(instruction.rs2 as usize);
     if operand1 != operand2
     {
-        cpu.regs.program_counter += instruction.imm as u32;
+        let mut offset: i32 = 0;
+        if (instruction.imm >> 12) == 1 {
+            // is negative
+            offset = (instruction.imm | 0xffffffff << 13) as i32;
+        }
+
+        if offset.is_negative() {
+            Some(cpu.regs.program_counter - offset.abs() as u32)
+            // cpu.regs.program_counter -= offset.abs() as u32;
+        } else {
+            Some(cpu.regs.program_counter + offset as u32)
+            // cpu.regs.program_counter += instruction.imm;
+        }
+    } else {
+        None
     }
 }
 #[allow(dead_code)]
-pub fn blt(cpu: &mut Cpu, instruction: &DecodedInst){
+pub fn blt(cpu: &mut Cpu, instruction: &DecodedInst) -> Option<u32>{
     let operand1 = cpu.regs.get(instruction.rs1 as usize);
     let operand2 = cpu.regs.get(instruction.rs2 as usize);
     if operand1 < operand2
     {
-        cpu.regs.program_counter += instruction.imm as u32;
+        let mut offset: i32 = 0;
+        if (instruction.imm >> 12) == 1 {
+            // is negative
+            offset = (instruction.imm | 0xffffffff << 13) as i32;
+        }
+
+        if offset.is_negative() {
+            Some(cpu.regs.program_counter - offset.abs() as u32)
+            // cpu.regs.program_counter -= offset.abs() as u32;
+        } else {
+            Some(cpu.regs.program_counter + offset as u32)
+            // cpu.regs.program_counter += instruction.imm;
+        }
+    } else {
+        None
     }
 }
 #[allow(dead_code)]
-pub fn bge(cpu: &mut Cpu, instruction: &DecodedInst){
+pub fn bge(cpu: &mut Cpu, instruction: &DecodedInst) -> Option<u32>{
     let operand1 = cpu.regs.get(instruction.rs1 as usize);
     let operand2 = cpu.regs.get(instruction.rs2 as usize);
-    if operand1 >= operand2
+    if operand1 > operand2
     {
-        cpu.regs.program_counter += instruction.imm as u32;
+        let mut offset: i32 = 0;
+        if (instruction.imm >> 12) == 1 {
+            // is negative
+            offset = (instruction.imm | 0xffffffff << 13) as i32;
+        }
+
+        if offset.is_negative() {
+            Some(cpu.regs.program_counter - offset.abs() as u32)
+            // cpu.regs.program_counter -= offset.abs() as u32;
+        } else {
+            Some(cpu.regs.program_counter + offset as u32)
+            // cpu.regs.program_counter += instruction.imm;
+        }
+    } else {
+        None
     }
 }
 #[allow(dead_code)]
-pub fn bltu(cpu: &mut Cpu, instruction: &DecodedInst){
+pub fn bltu(cpu: &mut Cpu, instruction: &DecodedInst) -> Option<u32>{
     let operand1 = cpu.regs.get(instruction.rs1 as usize);
     let operand2 = cpu.regs.get(instruction.rs2 as usize);
     if operand1 < operand2
     {
-        cpu.regs.program_counter += instruction.imm as u32;
+        let mut offset: i32 = 0;
+        if (instruction.imm >> 12) == 1 {
+            // is negative
+            offset = (instruction.imm | 0xffffffff << 13) as i32;
+        }
+
+        if offset.is_negative() {
+            Some(cpu.regs.program_counter - offset.abs() as u32)
+            // cpu.regs.program_counter -= offset.abs() as u32;
+        } else {
+            Some(cpu.regs.program_counter + offset as u32)
+            // cpu.regs.program_counter += instruction.imm;
+        }
+    } else {
+        None
     }
 }
 #[allow(dead_code)]
-pub fn bgeu(cpu: &mut Cpu, instruction: &DecodedInst){
+pub fn bgeu(cpu: &mut Cpu, instruction: &DecodedInst) -> Option<u32>{
     let operand1 = cpu.regs.get(instruction.rs1 as usize);
     let operand2 = cpu.regs.get(instruction.rs2 as usize);
-    if operand1 == operand2
+    if operand1 != operand2
     {
-        cpu.regs.program_counter += instruction.imm as u32;
+        let mut offset: i32 = 0;
+        if (instruction.imm >> 12) == 1 {
+            // is negative
+            offset = (instruction.imm | 0xffffffff << 13) as i32;
+        }
+
+        if offset.is_negative() {
+            Some(cpu.regs.program_counter - offset.abs() as u32)
+            // cpu.regs.program_counter -= offset.abs() as u32;
+        } else {
+            Some(cpu.regs.program_counter + offset as u32)
+            // cpu.regs.program_counter += instruction.imm;
+        }
+    } else {
+        None
     }
 }
 
 // TYPE J/I - OPCODE 1101111
 #[allow(dead_code)]
-pub fn jal(cpu: &mut Cpu, instruction: &DecodedInst){
+pub fn jal(cpu: &mut Cpu, instruction: &DecodedInst) -> Option<u32>{
     cpu.regs.program_counter += instruction.imm as u32;
     cpu.regs.set(instruction.rs1 as usize, cpu.regs.get(instruction.rs1 as usize) + 4);
+    None
 }
 #[allow(dead_code)]
 pub fn jalr(){
@@ -379,20 +526,14 @@ pub struct DecodedInst{
 impl DecodedInst {
     pub fn decode(coded_inst: u32) -> Result<DecodedInst, String> {
         let opcode: u32 = coded_inst & 0b0000000000000000000000001111111;
-        if opcode == 0b0110011 {         // R Type
-            Ok(decode_r_type(coded_inst))
-        }else if opcode == 0b0010011 || opcode == 0b0000011 || opcode == 0b1100111 || opcode == 0b1110011 {  // I Type
-            Ok(decode_i_type(coded_inst))
-        }else if opcode == 0b0100011 {  // S Type
-            Ok(decode_s_type(coded_inst))
-        }else if opcode == 0b1100011 {  // B Type
-            Ok(decode_b_type(coded_inst))
-        }else if opcode == 0b0110111 || opcode == 0b0010111{  // U Type
-            Ok(decode_u_type(coded_inst))
-        }else if opcode == 0b1101111 {  // J Type
-            Ok(decode_j_type(coded_inst))
-        }else{
-            Err("Instruction could not be decoded".to_string())
+        match opcode {
+            0b011_0011 => Ok(decode_r_type(coded_inst)),
+            0b001_0011 | 0b000_0011 | 0b110_0111 | 0b111_0011 => Ok(decode_i_type(coded_inst)),
+            0b010_0011 => Ok(decode_s_type(coded_inst)),
+            0b110_0011 => Ok(decode_b_type(coded_inst)),
+            0b011_0111 | 0b00_10111 => Ok(decode_u_type(coded_inst)),
+            0b110_1111 => Ok(decode_j_type(coded_inst)),
+            _ => Err("Instruction could not be decoded".to_string()),
         }
     }
     // Function to print the decoded instruction in a human readable way.
@@ -414,12 +555,12 @@ fn decode_r_type(coded_inst: u32) -> DecodedInst{
     DecodedInst{
         raw_inst: coded_inst,
         opcode: (coded_inst & 0b0000000000000000000000001111111),
-        rd:     (coded_inst & 0b0000000000000000000111110000000),
-        rs1:    (coded_inst & 0b0000000000011111000000000000000),
-        rs2:    (coded_inst & 0b0000000111100000000000000000000),
+        rd:     (coded_inst & 0b0000000000000000000111110000000) >> 7,
+        rs1:    (coded_inst & 0b0000000000011111000000000000000) >> 15,
+        rs2:    (coded_inst & 0b0000000111100000000000000000000) >> 20,
         imm: 0,
-        funct3: (coded_inst & 0b0000000000000000111000000000000),
-        funct7: (coded_inst & 0b1111111000000000000000000000000)
+        funct3: (coded_inst & 0b0000000000000000111000000000000) >> 12,
+        funct7: (coded_inst & 0b1111111000000000000000000000000) >> 24
     }
 }
 
@@ -443,10 +584,10 @@ fn decode_s_type(coded_inst: u32) -> DecodedInst{
         raw_inst: coded_inst,
         opcode: (coded_inst & 0b0000000000000000000000001111111),
         rd:     0,
-        rs1:    (coded_inst & 0b0000000000011111000000000000000),
-        rs2:    (coded_inst & 0b0000000111100000000000000000000),
-        imm:    (coded_inst & 0b1111111000000000000000000000000) >> 17  | (coded_inst & 0b0000000000000000000111110000000) >> 7,
-        funct3: (coded_inst & 0b0000000000000000111000000000000),
+        rs1:    (coded_inst & 0b0000000000011111000000000000000) >> 15,
+        rs2:    (coded_inst & 0b0000000111100000000000000000000) >> 20,
+        imm:    ((coded_inst & 0b1111111000000000000000000000000) >> 17  | (coded_inst & 0b0000000000000000000111110000000) >> 7),
+        funct3: (coded_inst & 0b0000000000000000111000000000000) >> 12,
         funct7: 0
     }
 }
@@ -455,12 +596,15 @@ fn decode_s_type(coded_inst: u32) -> DecodedInst{
 fn decode_b_type(coded_inst: u32) -> DecodedInst{
     DecodedInst{
         raw_inst: coded_inst,
-        opcode: (coded_inst & 0b0000000000000000000000001111111),
+        opcode: (coded_inst  & 0b00000000000000000000000001111111),
         rd:     0,
-        rs1:    (coded_inst & 0b0000000000011111000000000000000),
-        rs2:    (coded_inst & 0b0000000111100000000000000000000),
-        imm:    (coded_inst & 0b1111111000000000000000000000000) | (coded_inst & 0b0000000000000000000111110000000),
-        funct3: (coded_inst & 0b0000000000000000111000000000000),
+        rs1:    (coded_inst  & 0b00000000000011111000000000000000) >> 15,
+        rs2:    (coded_inst  & 0b00000000111100000000000000000000) >> 20,
+        imm:    ((coded_inst & 0b10000000000000000000000000000000) >> 19 | //31     imm[12]
+                 (coded_inst & 0b00000000000000000000000010000000) << 4  | //7      imm[11]
+                 (coded_inst & 0b01111110000000000000000000000000) >> 20 | //30-25  imm[10:5]
+                 (coded_inst & 0b00000000000000000000111100000000) >> 7),  //11-8   imm[4:1]
+        funct3: (coded_inst  & 0b00000000000000000111000000000000) >> 12,
         funct7: 0
     }
 }
@@ -470,10 +614,10 @@ fn decode_u_type(coded_inst: u32) -> DecodedInst{
     DecodedInst{
         raw_inst: coded_inst,
         opcode: (coded_inst & 0b0000000000000000000000001111111),
-        rd:     (coded_inst & 0b0000000000000000000111110000000),
+        rd:     (coded_inst & 0b0000000000000000000111110000000) >> 7,
         rs1:    0,
         rs2:    0,
-        imm:    (coded_inst & 0b1111111111111111111000000000000),
+        imm:    ((coded_inst & 0b1111111111111111111000000000000) >> 12),
         funct3: 0,
         funct7: 0
     }
@@ -484,10 +628,10 @@ fn decode_j_type(coded_inst: u32) -> DecodedInst{
     DecodedInst{
         raw_inst: coded_inst,
         opcode: (coded_inst & 0b0000000000000000000000001111111),
-        rd:     (coded_inst & 0b0000000000000000000111110000000),
+        rd:     (coded_inst & 0b0000000000000000000111110000000) >> 7,
         rs1:    0,
         rs2:    0,
-        imm:    (coded_inst & 0b1111111111111111111000000000000),
+        imm:    ((coded_inst & 0b1111111111111111111000000000000) >> 12),
         funct3: 0,
         funct7: 0
     }
