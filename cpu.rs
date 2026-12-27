@@ -483,9 +483,21 @@ pub fn bgeu(cpu: &mut Cpu, instruction: &DecodedInst) -> Option<u32>{
 // TYPE J/I - OPCODE 1101111
 #[allow(dead_code)]
 pub fn jal(cpu: &mut Cpu, instruction: &DecodedInst) -> Option<u32>{
-    cpu.regs.program_counter += instruction.imm as u32;
-    cpu.regs.set(instruction.rs1 as usize, cpu.regs.get(instruction.rs1 as usize) + 4);
-    None
+    cpu.regs.set(instruction.rd as usize, cpu.regs.program_counter + 4);
+
+    let offset: i32;
+    if (instruction.imm >> 19) == 1 {
+        // is negative
+        offset = (instruction.imm | 0xffffffff << 19) as i32;
+    } else {
+        offset = instruction.imm as i32;
+    }
+
+    if offset.is_negative() {
+        Some(cpu.regs.program_counter - offset.abs() as u32)
+    } else {
+        Some(cpu.regs.program_counter + offset as u32)
+    }
 }
 #[allow(dead_code)]
 pub fn jalr(){
@@ -627,11 +639,14 @@ fn decode_u_type(coded_inst: u32) -> DecodedInst{
 fn decode_j_type(coded_inst: u32) -> DecodedInst{
     DecodedInst{
         raw_inst: coded_inst,
-        opcode: (coded_inst & 0b0000000000000000000000001111111),
-        rd:     (coded_inst & 0b0000000000000000000111110000000) >> 7,
+        opcode: (coded_inst & 0b00000000000000000000000001111111),
+        rd:     (coded_inst & 0b00000000000000000000111110000000) >> 7,
         rs1:    0,
         rs2:    0,
-        imm:    ((coded_inst & 0b1111111111111111111000000000000) >> 12),
+        imm:    (coded_inst & 0b10000000000000000000000000000000) >> 12 |
+                (coded_inst & 0b00000000000011111111000000000000) |
+                (coded_inst & 0b00000000000100000000000000000000) >> 9 |
+                (coded_inst & 0b01111111111000000000000000000000) >> 20,
         funct3: 0,
         funct7: 0
     }
